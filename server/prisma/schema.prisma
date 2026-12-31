@@ -1,0 +1,158 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  EMPLOYEE
+  MANAGER
+  FINANCE
+  ADMIN
+}
+
+enum Office {
+  HALIFAX
+  TORONTO
+}
+
+enum ClaimState {
+  DRAFT
+  SUBMITTED
+  MANAGER_REVIEW
+  FINANCE_REVIEW
+  SECOND_REVIEW
+  APPROVED
+  EXPORTED
+  RETURNED
+  REJECTED
+}
+
+enum Severity {
+  WARN
+  BLOCK
+}
+
+model Department {
+  id         Int    @id @default(autoincrement())
+  name       String @unique
+  costCentre String @unique
+  users      User[]
+}
+
+model User {
+  id           Int        @id @default(autoincrement())
+  name         String
+  email        String     @unique
+  passwordHash String
+  role         Role
+  office       Office
+  department   Department @relation(fields: [departmentId], references: [id])
+  departmentId Int
+  manager      User?      @relation("Reports", fields: [managerId], references: [id])
+  managerId    Int?
+  reports      User[]     @relation("Reports")
+  claims       Claim[]    @relation("Owner")
+  firstChecks  Claim[]    @relation("FirstApprover")
+  actions      AuditLog[]
+  exports      Export[]
+}
+
+model Category {
+  id       Int       @id @default(autoincrement())
+  code     String    @unique
+  name     String
+  glCode   String
+  expenses Expense[]
+}
+
+model Claim {
+  id              Int        @id @default(autoincrement())
+  title           String
+  state           ClaimState @default(DRAFT)
+  stateSince      DateTime   @default(now())
+  createdAt       DateTime   @default(now())
+  // Fixed at submission so the export can check it against the lines
+  totalCents      Int        @default(0)
+  owner           User       @relation("Owner", fields: [ownerId], references: [id])
+  ownerId         Int
+  firstApprover   User?      @relation("FirstApprover", fields: [firstApproverId], references: [id])
+  firstApproverId Int?
+  export          Export?    @relation(fields: [exportId], references: [id])
+  exportId        Int?
+  expenses        Expense[]
+  auditLogs       AuditLog[]
+
+  @@index([ownerId])
+  @@index([state])
+}
+
+model Expense {
+  id          Int          @id @default(autoincrement())
+  claim       Claim        @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  claimId     Int
+  category    Category     @relation(fields: [categoryId], references: [id])
+  categoryId  Int
+  date        DateTime     @db.Date
+  amountCents Int
+  vendor      String
+  reason      String?
+  city        Office?
+  nights      Int?
+  km          Float?
+  receiptFile String?
+  receiptName String?
+  flags       PolicyFlag[]
+
+  @@index([claimId])
+}
+
+model Rule {
+  id       Int          @id @default(autoincrement())
+  name     String       @unique
+  type     String
+  params   Json
+  severity Severity
+  enabled  Boolean      @default(true)
+  flags    PolicyFlag[]
+}
+
+// Problems found when a claim was submitted or refused. Kept after they are fixed, for reports.
+model PolicyFlag {
+  id        Int      @id @default(autoincrement())
+  expense   Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  expenseId Int
+  rule      Rule     @relation(fields: [ruleId], references: [id])
+  ruleId    Int
+  severity  Severity
+  message   String
+  resolved  Boolean  @default(false)
+
+  @@unique([expenseId, ruleId])
+}
+
+model AuditLog {
+  id        Int        @id @default(autoincrement())
+  claim     Claim      @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  claimId   Int
+  actor     User       @relation(fields: [actorId], references: [id])
+  actorId   Int
+  fromState ClaimState
+  toState   ClaimState
+  comment   String?
+  createdAt DateTime   @default(now())
+
+  @@index([claimId])
+}
+
+model Export {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  createdBy  User     @relation(fields: [userId], references: [id])
+  userId     Int
+  totalCents Int
+  csv        String
+  claims     Claim[]
+}
